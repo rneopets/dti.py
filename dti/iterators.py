@@ -22,19 +22,20 @@ if TYPE_CHECKING:
     from .types import ItemPayload
 
 
-class DTISearch(AsyncIterator[Item]):
+class DTISearch(AsyncIterator[Item | None]):
     # this is a base class
     def __init__(self, *, state: State, per_page: int | None = None) -> None:
         self._state = state
-        self._items: Queue[Item] = Queue(maxsize=per_page or 0)
+        self._items: Queue[Item | None] = Queue(maxsize=per_page or 0)
         self._exhausted = False
+        self._fill_lock = asyncio.Lock()
         self.total: int | None = None
         """The total number of results, once known. Only paginated searches populate this."""
 
-    async def fetch_items(self) -> list[ItemPayload]:
+    async def fetch_items(self) -> Sequence[ItemPayload | None]:
         raise NotImplementedError
 
-    def post_fetch(self, items: Sequence[ItemPayload]) -> None:
+    def post_fetch(self, items: Sequence[ItemPayload | None]) -> None:
         # override these where needed to do things like adding to offset
         # this here, by default, will exhaust the searcher, with single-offset searchers in mind
         self._exhausted = True
@@ -43,16 +44,20 @@ class DTISearch(AsyncIterator[Item]):
         items = await self.fetch_items()
 
         for item in items:
+            # not-found items are yielded as None rather than dropped, so callers
+            # can tell "no such item" apart from "end of results".
             if item:
                 await self._items.put(Item(data=item, state=self._state))
+            else:
+                await self._items.put(None)
 
         self.post_fetch(items)
 
     def __aiter__(self) -> Self:
         return self
 
-    async def flatten(self) -> list[Item]:
-        ret: list[Item] = []
+    async def flatten(self) -> list[Item | None]:
+        ret: list[Item | None] = []
         while True:
             try:
                 item = await self.next()
@@ -60,16 +65,20 @@ class DTISearch(AsyncIterator[Item]):
             except StopAsyncIteration:
                 return ret
 
-    async def next(self) -> Item:
+    async def next(self) -> Item | None:
         if self._items.empty() and not self._exhausted:
-            await self._fill_items()
+            async with self._fill_lock:
+                # re-check under the lock: another caller may have filled the
+                # queue while we were waiting for it.
+                if self._items.empty() and not self._exhausted:
+                    await self._fill_items()
 
         try:
             return self._items.get_nowait()
         except asyncio.QueueEmpty as e:
             raise StopAsyncIteration from e
 
-    async def __anext__(self) -> Item:
+    async def __anext__(self) -> Item | None:
         return await self.next()
 
 
@@ -81,7 +90,7 @@ class ItemIDSearch(DTISearch):
         self.item_ids = item_ids
 
     async def fetch_items(self) -> list[ItemPayload]:
-        data = await self._state.http._query(  # type: ignore
+        data = await self._state.http._query(
             query=SEARCH_ITEM_IDS,
             variables={"itemIds": self.item_ids},
         )
@@ -121,9 +130,9 @@ class PaginatedDTISearch(DTISearch):
             raise ValueError("page must be non-negative")
 
         payloads = await self._fetch_payloads(page * self.per_page)
-        return [Item(data=item, state=self._state) for item in payloads if item]
+        return [Item(data=item, state=self._state) for item in payloads]
 
-    def post_fetch(self, items: Sequence[ItemPayload]) -> None:
+    def post_fetch(self, items: Sequence[ItemPayload | None]) -> None:
         self.offset += self.per_page
 
         # when we find the last page, don't try another next time
@@ -164,7 +173,7 @@ class ItemSearchToFit(PaginatedDTISearch):
         if self.alt_style_id is not None:
             fits_pet["altStyleId"] = self.alt_style_id
 
-        data = await self._state.http._query(  # type: ignore
+        data = await self._state.http._query(
             query=SEARCH_TO_FIT,
             variables={
                 "query": self.query,
@@ -193,13 +202,15 @@ class ItemSearchNames(DTISearch):
         super().__init__(state=state)
         self.names = names
 
-    async def fetch_items(self) -> list[ItemPayload]:
-        data = await self._state.http._query(  # type: ignore
+    async def fetch_items(self) -> list[ItemPayload | None]:
+        data = await self._state.http._query(
             query=SEARCH_QUERY_EXACT_MULTIPLE,
             variables={"names": self.names},
         )
 
-        items: ItemPayload | list[ItemPayload] = data["data"]["itemsByName"]
+        items: list[ItemPayload | None] | ItemPayload | None = data["data"][
+            "itemsByName"
+        ]
 
         # ensure we're working with iterable lists of items
         # when we search for a single item, it returns just the item, so we pur it in a list
@@ -224,7 +235,7 @@ class ItemSearch(PaginatedDTISearch):
         self.per_page = per_page
 
     async def _fetch_result(self, offset: int) -> dict[str, Any]:
-        data = await self._state.http._query(  # type: ignore
+        data = await self._state.http._query(
             query=SEARCH_QUERY,
             variables={
                 "query": self.query,
