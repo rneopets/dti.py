@@ -51,6 +51,10 @@ class Client:
         Default = 3600 (1 hour).
     proxy: Optional[:class:`str`]
         Proxy URL. If you have credentials, pass them in like so: "http://username:password@localhost:8030"
+    retries: :class:`int`
+        How many times to retry a failed request at the transport level. Default = 3.
+    timeout: :class:`float`
+        Per-operation HTTP timeout in seconds. Default = 15.0.
 
     """
 
@@ -60,8 +64,15 @@ class Client:
         self,
         cache_timeout: int | None = None,
         proxy: str | None = None,
+        retries: int = 3,
+        timeout: float = 15.0,
     ) -> None:
-        self._state = State(cache_timeout=cache_timeout, proxy=proxy)
+        self._state = State(
+            cache_timeout=cache_timeout,
+            proxy=proxy,
+            retries=retries,
+            timeout=timeout,
+        )
 
     async def close(self) -> None:
         """|coro|
@@ -81,23 +92,24 @@ class Client:
 
         A way to force the internal cache to update.
         """
-        await self._state._update(force=True)  # type: ignore
+        await self._state._update(force=True)
+        self._state._alt_styles.clear()
 
     async def all_species(self) -> list[Species]:
         """|coro|
 
         List[:class:`Species`]: Returns a list of all species.
         """
-        await self._state._lock_and_update()  # type: ignore
-        return list(self._state._species.values())  # type: ignore
+        await self._state._lock_and_update()
+        return list(self._state._species.values())
 
     async def all_colors(self) -> list[Color]:
         """|coro|
 
         List[:class:`Color`]: Returns a list of all colors.
         """
-        await self._state._lock_and_update()  # type: ignore
-        return list(self._state._colors.values())  # type: ignore
+        await self._state._lock_and_update()
+        return list(self._state._colors.values())
 
     async def get_species(self, name_or_id: int | str, /) -> Species:
         """|coro|
@@ -117,8 +129,8 @@ class Client:
         :class:`Species`: Returns a species by name or ID.
 
         """
-        await self._state._lock_and_update()  # type: ignore
-        species: Species | None = self._state._species.get(name_or_id)  # type: ignore
+        await self._state._lock_and_update()
+        species: Species | None = self._state._species.get(name_or_id)
         if species is None:
             raise InvalidSpecies
         return species
@@ -141,8 +153,8 @@ class Client:
         :class:`Color`: Returns a color by name or ID.
 
         """
-        await self._state._lock_and_update()  # type: ignore
-        color: Color | None = self._state._colors.get(name_or_id)  # type: ignore
+        await self._state._lock_and_update()
+        color: Color | None = self._state._colors.get(name_or_id)
         if color is None:
             raise InvalidColor
         return color
@@ -192,7 +204,7 @@ class Client:
         species = await self._ensure_species(species)
         color = await self._ensure_color(color)
 
-        return await self._state._get_bit(species_id=species.id, color_id=color.id)  # type: ignore
+        return await self._state._get_bit(species_id=species.id, color_id=color.id)
 
     async def check(
         self,
@@ -229,7 +241,7 @@ class Client:
         species = await self._ensure_species(species)
         color = await self._ensure_color(color)
 
-        return await self._state._check(  # type: ignore
+        return await self._state._check(
             species_id=species.id,
             color_id=color.id,
             pose=pose,
@@ -299,7 +311,7 @@ class Client:
             # if we get this far and pose is None, it *has to be* user error
             raise InvalidColorSpeciesPair("Invalid Species/Color/Pose provided")
 
-        return await Neopet._fetch_assets_for(  # type: ignore
+        return await Neopet._fetch_assets_for(
             species=species,
             color=color,
             item_names=item_names,
@@ -340,7 +352,7 @@ class Client:
 
         """
 
-        return await Neopet._fetch_by_name(  # type: ignore
+        return await Neopet._fetch_by_name(
             pet_name=pet_name,
             size=size,
             state=self._state,
@@ -408,7 +420,7 @@ class Client:
             The Neopet with the alt style applied.
 
         """
-        return await Neopet._fetch_alt_style_for(  # type: ignore
+        return await Neopet._fetch_alt_style_for(
             state=self._state,
             species_id=species_id,
             alt_style_id=alt_style_id,
@@ -444,7 +456,7 @@ class Client:
 
         """
         species = await self._ensure_species(species)
-        return await self._state.get_alt_styles_for_species(  # type: ignore
+        return await self._state.get_alt_styles_for_species(
             species_id=species.id,
         )
 
@@ -476,7 +488,7 @@ class Client:
             The corresponding outfit that matches the ID.
 
         """
-        await self._state._lock_and_update()  # type: ignore
+        await self._state._lock_and_update()
 
         data: OutfitPayload = await self._state.http.fetch_outfit(
             id=outfit_id,
@@ -499,8 +511,7 @@ class Client:
         per_page: int | None = None,
         size: LayerImageSize = LayerImageSize.SIZE_600,
     ) -> DTISearch:
-        """|coro|
-
+        """
         This is a one-size-fits-most search function. Most of the parameters cannot be mixed and matched.
 
         Parameters
@@ -533,16 +544,18 @@ class Client:
         ------
         ~dti.InvalidItemID
             An invalid item ID was passed to `item_ids`.
+        ValueError
+            Conflicting parameters were combined (e.g. `query` with
+            `item_name`/`item_names` or `item_ids`), `query` was given with
+            only one of `species_id`/`color_id`, or `per_page` was not
+            positive.
 
         Returns
         -------
         :class:`.DTISearch`: The async Search iterator
 
         """
-        searcher: DTISearch | None = None
         _names: list[str] = []
-
-        per_page = per_page or 30
 
         if item_name:
             _names.append(item_name)
@@ -550,8 +563,24 @@ class Client:
         if item_names:
             _names.extend(item_names)
 
-        if query is not None and species_id is not None and color_id is not None:
-            searcher = ItemSearchToFit(
+        if per_page is None:
+            per_page = 30
+        elif per_page <= 0:
+            raise ValueError("per_page must be a positive integer")
+
+        has_query = query is not None
+        has_names = bool(_names)
+        has_ids = bool(item_ids)
+
+        if has_query and has_names:
+            raise ValueError("cannot combine query with item_name/item_names")
+        if has_query and has_ids:
+            raise ValueError("cannot combine query with item_ids")
+        if has_query and (species_id is None) != (color_id is None):
+            raise ValueError("query with species_id requires color_id, and vice versa")
+
+        if has_query and species_id is not None and color_id is not None:
+            searcher: DTISearch = ItemSearchToFit(
                 query=query,
                 species_id=species_id,
                 color_id=color_id,
@@ -561,19 +590,18 @@ class Client:
                 per_page=per_page,
                 state=self._state,
             )
-        elif _names:
+        elif has_names:
             searcher = ItemSearchNames(names=_names, state=self._state)
-        elif query:
+        elif has_query:
             searcher = ItemSearch(
                 query=query,
                 item_kind=item_kind,
                 per_page=per_page,
                 state=self._state,
             )
-        elif item_ids:
+        elif has_ids:
             searcher = ItemIDSearch(item_ids=item_ids, state=self._state)
-
-        if searcher is None:
+        else:
             raise NoIteratorsFound(
                 "None of the values provided matched a search iterator",
             )
@@ -768,7 +796,7 @@ class Client:
         valid: bool = await self.check(species=species, color=color)
 
         if not valid:
-            raise InvalidColorSpeciesPair("Invalid Species/Color/Pose provided")
+            raise InvalidColorSpeciesPair("Invalid Species/Color provided")
 
         return await self._state.http.fetch_appearance_ids(species=species, color=color)
 
@@ -782,7 +810,7 @@ class Client:
     ) -> list[Neopet]:
         _item_ids: list[int] = []
 
-        if item_id:
+        if item_id is not None:
             _item_ids.append(item_id)
 
         if item_ids:
@@ -804,8 +832,9 @@ class Client:
                 size=size,
             )
         )
-        all_pet_appearances: list[CanonicalAppearancePayload] = data["color"].get(
-            "appliedToAllCompatibleSpecies",
+        color_data = data.get("color") or {}
+        all_pet_appearances: list[CanonicalAppearancePayload] = (
+            color_data.get("appliedToAllCompatibleSpecies") or []
         )
 
         all_items: list[ItemAllAppearancesPayload] = data.get("items", [])
@@ -819,8 +848,11 @@ class Client:
             real_item = Item(data=item, state=self._state)  # type: ignore
 
             for item_appearance in item_appearances:
-                # please forgive me
-                body_id = int(item_appearance["id"].split("-")[-1])
+                # the body id is the trailing segment of "item-#####-body-##"
+                try:
+                    body_id = int(item_appearance["id"].split("-")[-1])
+                except ValueError:
+                    continue
                 new_item = copy.copy(real_item)
                 new_item.appearance = item_appearance
                 item_map[body_id].append(new_item)
@@ -832,7 +864,7 @@ class Client:
                 data=pet_appearance["canonicalAppearance"],
             )
 
-            neopet: Neopet = await Neopet._from_appearance(  # type: ignore
+            neopet: Neopet = await Neopet._from_appearance(
                 appearance,
                 items=item_map[appearance.body_id],
             )
