@@ -9,7 +9,9 @@ permissions:
 jobs:
   auto-merge:
     runs-on: ubuntu-latest
-    if: github.actor == 'dependabot[bot]'
+    # only dependabot PRs against the default branch; stacked PRs against
+    # feature branches shouldn't trigger this at all.
+    if: github.actor == 'dependabot[bot]' && github.base_ref == github.event.repository.default_branch
     steps:
       - name: Enable auto-merge
         run: gh pr merge --auto --squash "$PR_URL"
