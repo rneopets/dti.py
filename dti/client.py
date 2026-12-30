@@ -118,7 +118,7 @@ class Client:
 
         """
         await self._state._lock_and_update()  # type: ignore
-        species: Species | None = self._state._species[name_or_id]  # type: ignore
+        species: Species | None = self._state._species.get(name_or_id)  # type: ignore
         if species is None:
             raise InvalidSpecies
         return species
@@ -142,7 +142,7 @@ class Client:
 
         """
         await self._state._lock_and_update()  # type: ignore
-        color: Color | None = self._state._colors[name_or_id]  # type: ignore
+        color: Color | None = self._state._colors.get(name_or_id)  # type: ignore
         if color is None:
             raise InvalidColor
         return color
