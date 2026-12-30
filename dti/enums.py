@@ -103,6 +103,6 @@ def try_enum(cls: type[T], val: Any) -> T | Any:
     neither path raises) silently defeats the whole fallback.
     """
     try:
-        return cls(val)
+        return cls(val)  # type: ignore[call-arg]
     except (TypeError, ValueError, KeyError):
         return val

@@ -45,6 +45,7 @@ if TYPE_CHECKING:
         OutfitPayload,
         PetAppearancePayload,
         SpeciesPayload,
+        UserPayload,
         ZonePayload,
     )
 
@@ -455,7 +456,7 @@ class PetAppearance(Object):
         self.color: Color = Color(data=data["color"], state=state)
         self.species: Species = Species(data=data["species"], state=state)
 
-        self.pose: PetPose = PetPose(data["pose"])
+        self.pose: PetPose = try_enum(PetPose, data["pose"])
         self.layers: list[AppearanceLayer] = [
             AppearanceLayer(parent=self, data=layer) for layer in data["layers"]
         ]
@@ -688,8 +689,8 @@ def _alt_style_appearance_payload(
 
     # look up real names from the (already-populated) species/color cache; fall back to
     # the raw id if somehow missing, same spirit as PetAppearance's "temporary" Color/Species
-    species = state._species[species_id]  # type: ignore
-    color = state._colors[color_id]  # type: ignore
+    species = state._species.get(species_id)  # type: ignore
+    color = state._colors.get(color_id)  # type: ignore
 
     return {
         "id": f"alt-style-{data['id']}",
@@ -979,7 +980,7 @@ class User(Object):
         "username",
     )
 
-    def __init__(self, **data: str) -> None:
+    def __init__(self, data: UserPayload) -> None:
         self.id: int = int(data["id"])
         self.username: str = data["username"]
 
@@ -1082,6 +1083,15 @@ class Neopet:
                 f"According to DTI, the {species} species does not have the color {color}. If it's newly released, it must be modeled first!",
             )
 
+        if not await state._check(  # type: ignore
+            species_id=species.id,
+            color_id=color.id,
+            pose=pose,
+        ):
+            raise InvalidColorSpeciesPair(
+                f"According to DTI, the {species} species does not have the color {color} in the {pose} pose.",
+            )
+
         size = size or LayerImageSize.SIZE_600
 
         data: FetchAssetsPayload = await state.http.fetch_assets_for(
@@ -1096,6 +1106,11 @@ class Neopet:
         items: list[Item] = [
             Item(data=item, state=state) for item in data["items"] if item is not None
         ]
+
+        if data["petAppearance"] is None:
+            raise InvalidColorSpeciesPair(
+                f"According to DTI, the {species} species does not have the color {color} in the {pose} pose.",
+            )
 
         appearance = PetAppearance(data=data["petAppearance"], size=size, state=state)
 
@@ -1590,16 +1605,16 @@ class Outfit(Object):
         self.closeted_items: list[Item] = [
             Item(data=item_data, state=state) for item_data in data["closetedItems"]
         ]
-        self.creator: User | None = User(**data["creator"]) if data["creator"] else None
+        self.creator: User | None = User(data["creator"]) if data["creator"] else None
 
-        # in an effort to cut down on dependencies, at a small performance cost,
-        # we will simply truncate the trailing "Z" from the timestamps
-        # for more info see https://discuss.python.org/t/parse-z-timezone-suffix-in-datetime/2220
+        # Python 3.11+ parses a trailing "Z" natively, so no truncation is needed;
+        # replace() just guarantees the result is tz-aware even if the API ever
+        # drops the suffix.
         self.created_at: datetime.datetime = datetime.datetime.fromisoformat(
-            data["createdAt"][:-1],
+            data["createdAt"],
         ).replace(tzinfo=datetime.UTC)
         self.updated_at: datetime.datetime = datetime.datetime.fromisoformat(
-            data["updatedAt"][:-1],
+            data["updatedAt"],
         ).replace(tzinfo=datetime.UTC)
 
     @property

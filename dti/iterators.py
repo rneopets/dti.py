@@ -22,12 +22,13 @@ if TYPE_CHECKING:
     from .types import ItemPayload
 
 
-class DTISearch(AsyncIterator[Item]):
+class DTISearch(AsyncIterator[Item | None]):
     # this is a base class
     def __init__(self, *, state: State, per_page: int | None = None) -> None:
         self._state = state
-        self._items: Queue[Item] = Queue(maxsize=per_page or 0)
+        self._items: Queue[Item | None] = Queue(maxsize=per_page or 0)
         self._exhausted = False
+        self._fill_lock = asyncio.Lock()
         self.total: int | None = None
         """The total number of results, once known. Only paginated searches populate this."""
 
@@ -43,16 +44,20 @@ class DTISearch(AsyncIterator[Item]):
         items = await self.fetch_items()
 
         for item in items:
+            # not-found items are yielded as None rather than dropped, so callers
+            # can tell "no such item" apart from "end of results".
             if item:
                 await self._items.put(Item(data=item, state=self._state))
+            else:
+                await self._items.put(None)
 
         self.post_fetch(items)
 
     def __aiter__(self) -> Self:
         return self
 
-    async def flatten(self) -> list[Item]:
-        ret: list[Item] = []
+    async def flatten(self) -> list[Item | None]:
+        ret: list[Item | None] = []
         while True:
             try:
                 item = await self.next()
@@ -60,16 +65,20 @@ class DTISearch(AsyncIterator[Item]):
             except StopAsyncIteration:
                 return ret
 
-    async def next(self) -> Item:
+    async def next(self) -> Item | None:
         if self._items.empty() and not self._exhausted:
-            await self._fill_items()
+            async with self._fill_lock:
+                # re-check under the lock: another caller may have filled the
+                # queue while we were waiting for it.
+                if self._items.empty() and not self._exhausted:
+                    await self._fill_items()
 
         try:
             return self._items.get_nowait()
         except asyncio.QueueEmpty as e:
             raise StopAsyncIteration from e
 
-    async def __anext__(self) -> Item:
+    async def __anext__(self) -> Item | None:
         return await self.next()
 
 

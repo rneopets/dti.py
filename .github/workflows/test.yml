@@ -28,15 +28,34 @@ jobs:
         run: |
           uv run --frozen pytest
 
+  pyright:
+    name: pyright
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+
+      - name: Install deps
+        shell: bash
+        run: |
+          uv sync --frozen --only-dev
+
+      - name: Run pyright
+        shell: bash
+        run: |
+          uv run pyright
+
   all-tests-pass:
     name: All tests pass
     runs-on: ubuntu-latest
-    needs: [pytest]
+    needs: [pytest, pyright]
     if: always()
     steps:
       - name: Check results
         run: |
-          if [[ "${{ needs.pytest.result }}" != "success" ]]; then
+          if [[ "${{ needs.pytest.result }}" != "success" || "${{ needs.pyright.result }}" != "success" ]]; then
             exit 1
           fi
 
