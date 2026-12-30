@@ -42,25 +42,14 @@ line-ending = "auto"
 [tool.pytest.ini_options]
 asyncio_mode = "strict"
 
-[tool.pyright]
-include = [
-    "dti",
-    "dti/types",
-]
-exclude = [
-    "**/__pycache__",
-]
-venvPath = "."
-venv = ".venv"
-reportUnnecessaryTypeIgnoreComment = "warning"
-reportUnusedImport = "error"
-pythonVersion = "3.11"
-typeCheckingMode = "basic"
+[tool.ty.src]
+include = ["dti", "dti/types"]
+exclude = ["**/__pycache__"]
 
 [dependency-groups]
 dev = [
     "pillow>=12.3.0",
-    "pyright>=1.1.400",
     "pytest>=9.0.3",
     "pytest-asyncio>=0.26.0",
+    "ty>=0.0.1a0",
 ]

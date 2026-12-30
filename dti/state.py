@@ -61,10 +61,16 @@ class _NameDict(dict[str | int, T]):
         except KeyError:
             raise KeyError(key) from None
 
-    def get(self, key: str | int, default: T | None = None) -> T | None:
-        # dict.get would bypass the name index, so route through __getitem__
+    def get(self, key: object, default: Any = None, /) -> Any:
+        # dict.get would bypass the name index, so do the lookup here. key is
+        # typed `object` to stay compatible with dict.get's signature.
+        search_key = str(key).lower()
         try:
-            return self[key]
+            return dict.__getitem__(self, search_key)
+        except KeyError:
+            pass
+        try:
+            return self._name_index[search_key]
         except KeyError:
             return default
 
@@ -264,7 +270,7 @@ class State:
         # local import to avoid a circular dependency at module load time
         from .models import Color, Species
 
-        data = await self.http._query(query=ALL_SPECIES_AND_COLORS)  # type: ignore
+        data = await self.http._query(query=ALL_SPECIES_AND_COLORS)
         data = data["data"]
 
         colors: dict[str | int, Color] = _NameDict(
@@ -304,7 +310,7 @@ class State:
     async def _get_bit(self, *, species_id: int, color_id: int) -> BitField:
         await self._update()
         async with self._lock:
-            return self._valid_pairs._get_bit(species_id=species_id, color_id=color_id)  # type: ignore
+            return self._valid_pairs._get_bit(species_id=species_id, color_id=color_id)
 
     async def _check(
         self,
@@ -315,7 +321,7 @@ class State:
     ) -> bool:
         await self._update()
         async with self._lock:
-            return self._valid_pairs._check(  # type: ignore
+            return self._valid_pairs._check(
                 species_id=species_id,
                 color_id=color_id,
                 pose=pose,
@@ -335,7 +341,7 @@ class State:
             # would leave a window where concurrent readers see a half-populated
             # cache and fail with spurious InvalidSpecies/Color. Building first also
             # means a failed fetch leaves the old cache fully intact.
-            valid_pairs = ValidField(await self.http._fetch_valid_pet_poses())  # type: ignore
+            valid_pairs = ValidField(await self.http._fetch_valid_pet_poses())
             colors, species = await self._fetch_species_and_color()
 
             self._valid_pairs = valid_pairs

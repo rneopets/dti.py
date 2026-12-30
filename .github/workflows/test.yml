@@ -28,8 +28,8 @@ jobs:
         run: |
           uv run --frozen pytest
 
-  pyright:
-    name: pyright
+  ty:
+    name: ty
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -42,20 +42,20 @@ jobs:
         run: |
           uv sync --frozen --only-dev
 
-      - name: Run pyright
+      - name: Run ty
         shell: bash
         run: |
-          uv run pyright
+          uv run ty check
 
   all-tests-pass:
     name: All tests pass
     runs-on: ubuntu-latest
-    needs: [pytest, pyright]
+    needs: [pytest, ty]
     if: always()
     steps:
       - name: Check results
         run: |
-          if [[ "${{ needs.pytest.result }}" != "success" || "${{ needs.pyright.result }}" != "success" ]]; then
+          if [[ "${{ needs.pytest.result }}" != "success" || "${{ needs.ty.result }}" != "success" ]]; then
             exit 1
           fi
 

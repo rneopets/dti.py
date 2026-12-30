@@ -92,7 +92,7 @@ class Client:
 
         A way to force the internal cache to update.
         """
-        await self._state._update(force=True)  # type: ignore
+        await self._state._update(force=True)
         self._state._alt_styles.clear()
 
     async def all_species(self) -> list[Species]:
@@ -100,16 +100,16 @@ class Client:
 
         List[:class:`Species`]: Returns a list of all species.
         """
-        await self._state._lock_and_update()  # type: ignore
-        return list(self._state._species.values())  # type: ignore
+        await self._state._lock_and_update()
+        return list(self._state._species.values())
 
     async def all_colors(self) -> list[Color]:
         """|coro|
 
         List[:class:`Color`]: Returns a list of all colors.
         """
-        await self._state._lock_and_update()  # type: ignore
-        return list(self._state._colors.values())  # type: ignore
+        await self._state._lock_and_update()
+        return list(self._state._colors.values())
 
     async def get_species(self, name_or_id: int | str, /) -> Species:
         """|coro|
@@ -129,8 +129,8 @@ class Client:
         :class:`Species`: Returns a species by name or ID.
 
         """
-        await self._state._lock_and_update()  # type: ignore
-        species: Species | None = self._state._species.get(name_or_id)  # type: ignore
+        await self._state._lock_and_update()
+        species: Species | None = self._state._species.get(name_or_id)
         if species is None:
             raise InvalidSpecies
         return species
@@ -153,8 +153,8 @@ class Client:
         :class:`Color`: Returns a color by name or ID.
 
         """
-        await self._state._lock_and_update()  # type: ignore
-        color: Color | None = self._state._colors.get(name_or_id)  # type: ignore
+        await self._state._lock_and_update()
+        color: Color | None = self._state._colors.get(name_or_id)
         if color is None:
             raise InvalidColor
         return color
@@ -204,7 +204,7 @@ class Client:
         species = await self._ensure_species(species)
         color = await self._ensure_color(color)
 
-        return await self._state._get_bit(species_id=species.id, color_id=color.id)  # type: ignore
+        return await self._state._get_bit(species_id=species.id, color_id=color.id)
 
     async def check(
         self,
@@ -241,7 +241,7 @@ class Client:
         species = await self._ensure_species(species)
         color = await self._ensure_color(color)
 
-        return await self._state._check(  # type: ignore
+        return await self._state._check(
             species_id=species.id,
             color_id=color.id,
             pose=pose,
@@ -311,7 +311,7 @@ class Client:
             # if we get this far and pose is None, it *has to be* user error
             raise InvalidColorSpeciesPair("Invalid Species/Color/Pose provided")
 
-        return await Neopet._fetch_assets_for(  # type: ignore
+        return await Neopet._fetch_assets_for(
             species=species,
             color=color,
             item_names=item_names,
@@ -352,7 +352,7 @@ class Client:
 
         """
 
-        return await Neopet._fetch_by_name(  # type: ignore
+        return await Neopet._fetch_by_name(
             pet_name=pet_name,
             size=size,
             state=self._state,
@@ -420,7 +420,7 @@ class Client:
             The Neopet with the alt style applied.
 
         """
-        return await Neopet._fetch_alt_style_for(  # type: ignore
+        return await Neopet._fetch_alt_style_for(
             state=self._state,
             species_id=species_id,
             alt_style_id=alt_style_id,
@@ -456,7 +456,7 @@ class Client:
 
         """
         species = await self._ensure_species(species)
-        return await self._state.get_alt_styles_for_species(  # type: ignore
+        return await self._state.get_alt_styles_for_species(
             species_id=species.id,
         )
 
@@ -488,7 +488,7 @@ class Client:
             The corresponding outfit that matches the ID.
 
         """
-        await self._state._lock_and_update()  # type: ignore
+        await self._state._lock_and_update()
 
         data: OutfitPayload = await self._state.http.fetch_outfit(
             id=outfit_id,
@@ -864,7 +864,7 @@ class Client:
                 data=pet_appearance["canonicalAppearance"],
             )
 
-            neopet: Neopet = await Neopet._from_appearance(  # type: ignore
+            neopet: Neopet = await Neopet._from_appearance(
                 appearance,
                 items=item_map[appearance.body_id],
             )

@@ -69,7 +69,8 @@ class _RetryingTransport(httpx.AsyncHTTPTransport):
     # support.
     def __init__(self, *, retries: int = 0, proxy=None, **kwargs) -> None:
         super().__init__(proxy=proxy, **kwargs)
-        self._pool._retries = retries
+        # _retries is a private httpx attribute; both pool types accept an int.
+        self._pool._retries = retries  # type: ignore
 
 
 class HTTPClient:

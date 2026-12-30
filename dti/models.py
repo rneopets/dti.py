@@ -109,11 +109,11 @@ class Species(Object):
         self.name: str = data["name"]
 
     async def _color_iterator(self, valid: bool = True) -> list[Color]:
-        await self._state._lock_and_update()  # type: ignore
+        await self._state._lock_and_update()
 
         found: list[Color] = []
-        for color_id, color in self._state._colors.items():  # type: ignore
-            is_valid = self._state._valid_pairs._check(  # type: ignore
+        for color_id, color in self._state._colors.items():
+            is_valid = self._state._valid_pairs._check(
                 species_id=self.id,
                 color_id=int(color_id),
             )
@@ -187,11 +187,11 @@ class Color(Object):
         self.name: str = data["name"]
 
     async def _species_iterator(self, valid: bool = True) -> list[Species]:
-        await self._state._lock_and_update()  # type: ignore
+        await self._state._lock_and_update()
 
         found: list[Species] = []
-        for species_id, species in self._state._species.items():  # type: ignore
-            is_valid = self._state._valid_pairs._check(  # type: ignore
+        for species_id, species in self._state._species.items():
+            is_valid = self._state._valid_pairs._check(
                 species_id=int(species_id),
                 color_id=self.id,
             )
@@ -322,7 +322,7 @@ class AppearanceLayer(Object):
         parent: ItemAppearance | PetAppearance,
         data: AppearanceLayerPayload,
     ) -> None:
-        self._state: State = parent._state  # type: ignore
+        self._state: State = parent._state
         self.id: int = int(data["id"])
         self.parent: ItemAppearance | PetAppearance = parent
         self._image_url: str | None = data["imageUrlV2"]
@@ -368,7 +368,7 @@ class AppearanceLayer(Object):
         """
         if self.image_url is None:
             raise NullAssetImage(f"Layer image missing: {self!r}")
-        return await self._state.http._fetch_binary_data(self.image_url)  # type: ignore
+        return await self._state.http._fetch_binary_data(self.image_url)
 
     def __repr__(self) -> str:
         attrs: list[tuple[str, Any]] = [
@@ -605,7 +605,7 @@ class PetAppearance(Object):
             The content of the rendered image.
 
         """
-        return await self._state.http._fetch_binary_data(  # type: ignore
+        return await self._state.http._fetch_binary_data(
             self.image_url(items=items, style=style),
         )
 
@@ -689,8 +689,8 @@ def _alt_style_appearance_payload(
 
     # look up real names from the (already-populated) species/color cache; fall back to
     # the raw id if somehow missing, same spirit as PetAppearance's "temporary" Color/Species
-    species = state._species.get(species_id)  # type: ignore
-    color = state._colors.get(color_id)  # type: ignore
+    species = state._species.get(species_id)
+    color = state._colors.get(color_id)
 
     return {
         "id": f"alt-style-{data['id']}",
@@ -830,7 +830,7 @@ class ItemAppearance(Object):
     )
 
     def __init__(self, data: ItemAppearancePayload, item: Item) -> None:
-        self._state: State = item._state  # type: ignore
+        self._state: State = item._state
         self.id: str = data["id"]
         self.item: Item = item
         self.layers: list[AppearanceLayer] = [
@@ -1059,9 +1059,13 @@ class Neopet:
         self._closet_cache: list[Item] | None = None
 
     def _get_rendered_items(self) -> tuple[list[Item], list[Item]]:
-        if self._worn_cache is None:
-            self._worn_cache, self._closet_cache = _render_items(self.items)
-        return self._worn_cache, self._closet_cache  # type: ignore[return-value]
+        worn = self._worn_cache
+        closet = self._closet_cache
+        if worn is None or closet is None:
+            worn, closet = _render_items(self.items)
+            self._worn_cache = worn
+            self._closet_cache = closet
+        return worn, closet
 
     @classmethod
     async def _fetch_assets_for(
@@ -1078,12 +1082,12 @@ class Neopet:
     ) -> Neopet:
         """Returns the data for a species+color+pose combo, optionally with items, an image size, and a name for internal usage."""
 
-        if not await state._check(species_id=species.id, color_id=color.id):  # type: ignore
+        if not await state._check(species_id=species.id, color_id=color.id):
             raise InvalidColorSpeciesPair(
                 f"According to DTI, the {species} species does not have the color {color}. If it's newly released, it must be modeled first!",
             )
 
-        if not await state._check(  # type: ignore
+        if not await state._check(
             species_id=species.id,
             color_id=color.id,
             pose=pose,
@@ -1114,7 +1118,7 @@ class Neopet:
 
         appearance = PetAppearance(data=data["petAppearance"], size=size, state=state)
 
-        bit: BitField = await state._get_bit(species_id=species.id, color_id=color.id)  # type: ignore
+        bit: BitField = await state._get_bit(species_id=species.id, color_id=color.id)
 
         return Neopet(
             species=species,
@@ -1160,7 +1164,7 @@ class Neopet:
         """Makes a single-use Neopet object, as opposed to Neopet.from_appearance, which is a more full object with all appearance data etc. This is for internal use only."""
         species: Species = pet_appearance.species
         color: Color = pet_appearance.color
-        state: State = pet_appearance._state  # type: ignore
+        state: State = pet_appearance._state
 
         _items: list[Item] = []
 
@@ -1170,7 +1174,7 @@ class Neopet:
         if items:
             _items.extend(items)
 
-        bit = await state._get_bit(species_id=species.id, color_id=color.id)  # type: ignore
+        bit = await state._get_bit(species_id=species.id, color_id=color.id)
 
         return cls(
             species=species,
@@ -1248,7 +1252,7 @@ class Neopet:
         style's own color, which may not match any specific pet.
         """
 
-        alt_style = await state.get_alt_style(  # type: ignore
+        alt_style = await state.get_alt_style(
             species_id=species_id,
             alt_style_id=alt_style_id,
         )
@@ -1290,7 +1294,7 @@ class Neopet:
 
         items: list[Item] = []
         if item_ids or item_names:
-            item_data = await state.http.fetch_items_for_alt_style(  # type: ignore
+            item_data = await state.http.fetch_items_for_alt_style(
                 species_id=species_id,
                 color_id=alt_style.color_id,
                 alt_style_id=alt_style.id,
@@ -1302,7 +1306,7 @@ class Neopet:
                 Item(data=item, state=state) for item in item_data if item is not None
             ]
 
-        bit: BitField = await state._get_bit(  # type: ignore
+        bit: BitField = await state._get_bit(
             species_id=species_id,
             color_id=alt_style.color_id,
         )
@@ -1488,7 +1492,7 @@ class Neopet:
             pose=outfit.pet_appearance.pose,
             size=size or outfit.size,
             item_ids=[item.id for item in outfit.worn_items],
-            state=outfit._state,  # type: ignore
+            state=outfit._state,
         )
 
     @staticmethod
@@ -1514,7 +1518,7 @@ class Neopet:
             color=appearance.color,
             pose=appearance.pose,
             size=size or appearance.size,
-            state=appearance._state,  # type: ignore
+            state=appearance._state,
         )
 
     @property
@@ -1539,7 +1543,7 @@ class Neopet:
         ]
         if self.name:
             # let's put the name in front if there is one.
-            attrs.insert(0, ("name", self.name))  # type: ignore
+            attrs.insert(0, ("name", self.name))
         joined = " ".join(starmap("{}={!r}".format, attrs))
         return f"<Neopet {joined}>"
 
@@ -1663,7 +1667,7 @@ class Outfit(Object):
             The content of the rendered image.
 
         """
-        return await self._state.http._fetch_binary_data(self.image_url(size=size))  # type: ignore
+        return await self._state.http._fetch_binary_data(self.image_url(size=size))
 
     async def render(
         self,
