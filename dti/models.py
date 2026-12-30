@@ -688,8 +688,8 @@ def _alt_style_appearance_payload(
 
     # look up real names from the (already-populated) species/color cache; fall back to
     # the raw id if somehow missing, same spirit as PetAppearance's "temporary" Color/Species
-    species = state._species[species_id]  # type: ignore
-    color = state._colors[color_id]  # type: ignore
+    species = state._species.get(species_id)  # type: ignore
+    color = state._colors.get(color_id)  # type: ignore
 
     return {
         "id": f"alt-style-{data['id']}",
