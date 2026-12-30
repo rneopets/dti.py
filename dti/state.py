@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import time
-from typing import TYPE_CHECKING, Self, TypeVar
+from typing import TYPE_CHECKING, Any, Self, TypeVar
 
 from .constants import ALL_SPECIES_AND_COLORS
 from .errors import InvalidPairBytes
@@ -32,6 +31,9 @@ class _NameDict(dict[str | int, T]):
         # secondary index: lowercased name -> value, for O(1) name lookups
         self._name_index: dict[str, T] = {v.name.lower(): v for v in self.values()}
 
+    def _reindex(self) -> None:
+        self._name_index = {v.name.lower(): v for v in self.values()}
+
     def __setitem__(self, key: str | int, value: T) -> None:
         super().__setitem__(key, value)
         self._name_index[value.name.lower()] = value
@@ -45,16 +47,37 @@ class _NameDict(dict[str | int, T]):
         super().clear()
         self._name_index.clear()
 
-    def __getitem__(self, key: str | int) -> T | None:
+    def __getitem__(self, key: str | int) -> T:
         # lowercase to make it less annoying to search
         search_key = str(key).lower()
-        # will never raise a KeyError, but will return None instead
-        with contextlib.suppress(KeyError):
+        try:
             # this is the normal __getitem__ behavior
             return dict.__getitem__(self, search_key)
-
+        except KeyError:
+            pass
         # O(1) name lookup via secondary index
-        return self._name_index.get(search_key)
+        try:
+            return self._name_index[search_key]
+        except KeyError:
+            raise KeyError(key) from None
+
+    def get(self, key: object, default: Any = None, /) -> Any:
+        # dict.get would bypass the name index, so do the lookup here. key is
+        # typed `object` to stay compatible with dict.get's signature.
+        search_key = str(key).lower()
+        try:
+            return dict.__getitem__(self, search_key)
+        except KeyError:
+            pass
+        try:
+            return self._name_index[search_key]
+        except KeyError:
+            return default
+
+    def update(self, *args: Any, **kwargs: Any) -> None:
+        # dict.update would bypass __setitem__, so rebuild the index afterwards
+        super().update(*args, **kwargs)
+        self._reindex()
 
 
 class BitField(int):
@@ -67,7 +90,7 @@ class BitField(int):
 
     def check(self, pose: PetPose | int) -> bool:
         """:class:`bool`: Returns whether or not this bit field contains the supplied pose."""
-        return (self & pose) == pose
+        return bool(pose) and (self & pose) == pose
 
     @property
     def happy_masc(self) -> bool:
@@ -132,7 +155,7 @@ class ValidField:
         self._data = data
 
         # this next if statement makes sure the above data is correct
-        if self.species_count * self.color_count != len(self.data):
+        if len(data) < 2 or self.species_count * self.color_count != len(self.data):
             raise InvalidPairBytes("Invalid Pet-Pose bit table")
 
     @property
@@ -158,7 +181,12 @@ class ValidField:
     def _get_bit(self, species_id: int, color_id: int) -> BitField:
         species_id -= 1
         color_id -= 1
-        return BitField(self.data[species_id * self.color_count + color_id])
+        index = species_id * self.color_count + color_id
+        if not 0 <= index < len(self.data):
+            raise IndexError(
+                f"species/color {species_id + 1}/{color_id + 1} out of range for the bit table",
+            )
+        return BitField(self.data[index])
 
     def _check(
         self,
@@ -198,6 +226,8 @@ class State:
         self,
         cache_timeout: int | None = None,
         proxy: str | None = None,
+        retries: int = 3,
+        timeout: float = 15.0,
     ) -> None:
         # colors and species below are accessed by the string version of their ID AND/OR lower-cased names
         # alternatively you can list them out by doing self._colors.values()
@@ -224,7 +254,11 @@ class State:
         # this lock is so updating only happens once at a time, since it can be manually called
         self._update_lock = asyncio.Lock()
 
-        self.http: HTTPClient = HTTPClient(proxy=proxy)
+        self.http: HTTPClient = HTTPClient(
+            proxy=proxy,
+            retries=retries,
+            timeout=timeout,
+        )
 
     async def _lock_and_update(self) -> None:
         async with self._lock:
@@ -236,7 +270,7 @@ class State:
         # local import to avoid a circular dependency at module load time
         from .models import Color, Species
 
-        data = await self.http._query(query=ALL_SPECIES_AND_COLORS)  # type: ignore
+        data = await self.http._query(query=ALL_SPECIES_AND_COLORS)
         data = data["data"]
 
         colors: dict[str | int, Color] = _NameDict(
@@ -259,24 +293,24 @@ class State:
 
     @property
     def is_outdated(self) -> bool:
-        if self._last_update is None or self._cached is False:
+        if self._cached is False:
             return True
         return self._last_update < time.monotonic() - self._cache_timeout
 
     async def _get_species(self, species: int | str) -> Species | None:
         await self._update()
         async with self._lock:
-            return self._species[species]
+            return self._species.get(species)
 
     async def _get_color(self, color: int | str) -> Color | None:
         await self._update()
         async with self._lock:
-            return self._colors[color]
+            return self._colors.get(color)
 
     async def _get_bit(self, *, species_id: int, color_id: int) -> BitField:
         await self._update()
         async with self._lock:
-            return self._valid_pairs._get_bit(species_id=species_id, color_id=color_id)  # type: ignore
+            return self._valid_pairs._get_bit(species_id=species_id, color_id=color_id)
 
     async def _check(
         self,
@@ -287,7 +321,7 @@ class State:
     ) -> bool:
         await self._update()
         async with self._lock:
-            return self._valid_pairs._check(  # type: ignore
+            return self._valid_pairs._check(
                 species_id=species_id,
                 color_id=color_id,
                 pose=pose,
@@ -302,15 +336,15 @@ class State:
             if not force and not self.is_outdated:
                 return self
 
-            # build the new species/color caches before touching the current ones,
-            # and swap them in as whole objects - clearing + repopulating (as this
-            # used to do) would leave a window where concurrent readers see a
-            # half-populated cache and fail with spurious InvalidSpecies/Color.
-            self._valid_pairs = ValidField(await self.http._fetch_valid_pet_poses())  # type: ignore
-            self._cached = False
-
+            # build everything before touching the current cache, then swap the
+            # whole set in together - clearing + repopulating (as this used to do)
+            # would leave a window where concurrent readers see a half-populated
+            # cache and fail with spurious InvalidSpecies/Color. Building first also
+            # means a failed fetch leaves the old cache fully intact.
+            valid_pairs = ValidField(await self.http._fetch_valid_pet_poses())
             colors, species = await self._fetch_species_and_color()
 
+            self._valid_pairs = valid_pairs
             self._colors = colors
             self._species = species
             self._zones = None
@@ -320,12 +354,22 @@ class State:
             return self
 
     async def _get_zones(self) -> list[Zone]:
+        # check under the lock, but fetch outside it - otherwise the first zone
+        # request blocks every other cache access for the whole round-trip.
+        async with self._lock:
+            cached = self._zones
+
+        if cached is not None:
+            return cached
+
+        from .models import Zone
+
+        zone_data = await self.http.fetch_all_zones()
+        zones = [Zone(data=zone) for zone in zone_data]
+
         async with self._lock:
             if self._zones is None:
-                from .models import Zone
-
-                zone_data = await self.http.fetch_all_zones()
-                self._zones = [Zone(data=zone) for zone in zone_data]
+                self._zones = zones
             return self._zones
 
     async def _ensure_alt_styles_cached(self, species_id: int) -> dict[int, AltStyle]:
