@@ -1,3 +1,7 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "dti-py"
 version = "0.0.1"
@@ -8,7 +12,8 @@ dependencies = [
     "httpx[brotli,http2,zstd]==0.28.1",
     "typing-extensions>=4.13.1",
 ]
-license = { file = "LICENSE" }
+license = "MIT"
+license-files = ["LICENSE"]
 
 [tool.ruff]
 show-fixes = true
@@ -37,22 +42,14 @@ line-ending = "auto"
 [tool.pytest.ini_options]
 asyncio_mode = "strict"
 
-[tool.pyright]
-include = [
-    "dti",
-    "dti/types",
-]
-exclude = [
-    "**/__pycache__",
-]
-reportUnnecessaryTypeIgnoreComment = "warning"
-reportUnusedImport = "error"
-pythonVersion = "3.11"
-typeCheckingMode = "basic"
+[tool.ty.src]
+include = ["dti", "dti/types"]
+exclude = ["**/__pycache__"]
 
 [dependency-groups]
 dev = [
     "pillow>=12.3.0",
     "pytest>=9.0.3",
     "pytest-asyncio>=0.26.0",
+    "ty>=0.0.1a0",
 ]
