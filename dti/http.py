@@ -23,6 +23,7 @@ from .constants import (
 from .enums import LayerImageSize
 from .errors import (
     BrokenAssetImage,
+    GraphQLException,
     HTTPException,
     InvalidColorSpeciesPair,
     MissingModelData,
@@ -51,6 +52,15 @@ if TYPE_CHECKING:
 log: logging.Logger = logging.getLogger(__name__)
 
 
+def _graphql_data(data: dict[Any, Any]) -> Any:
+    # pull the `data` object out of a GraphQL response, raising a typed error
+    # when the response carried errors instead of data.
+    payload = data.get("data")
+    if payload is None:
+        raise GraphQLException(data.get("errors") or [])
+    return payload
+
+
 class _RetryingTransport(httpx.AsyncHTTPTransport):
     # httpx 0.28's AsyncHTTPTransport only forwards `retries` to the no-proxy
     # connection pool - its proxy branch builds an AsyncHTTPProxy without it, so
@@ -59,7 +69,8 @@ class _RetryingTransport(httpx.AsyncHTTPTransport):
     # support.
     def __init__(self, *, retries: int = 0, proxy=None, **kwargs) -> None:
         super().__init__(proxy=proxy, **kwargs)
-        self._pool._retries = retries
+        # _retries is a private httpx attribute; both pool types accept an int.
+        self._pool._retries = retries  # type: ignore
 
 
 class HTTPClient:
@@ -90,7 +101,7 @@ class HTTPClient:
             headers={
                 "Content-Type": "application/json",
                 "Accept": "application/json",
-                "Accept-Encoding": "gzip, deflate, br",
+                "Accept-Encoding": "gzip, deflate, br, zstd",
             },
         )
 
@@ -101,7 +112,7 @@ class HTTPClient:
         self,
         query: str,
         variables: dict[str, Any] | None = None,
-        **kwargs: dict[str, Any],
+        **kwargs: Any,
     ) -> dict[Any, Any]:
         # for graphql queries
         # collapse the indentation/newlines in our query documents, they're dead weight on the wire
@@ -119,11 +130,23 @@ class HTTPClient:
                 json=payload,
                 **kwargs,
             )
-            return response.json()
-        except json.decoder.JSONDecodeError as e:
-            raise HTTPException(response, e) from e
         except httpx.HTTPError as e:
             raise HTTPException(e) from e
+
+        try:
+            body = response.json()
+        except json.decoder.JSONDecodeError as e:
+            raise HTTPException(response, e) from e
+
+        # a non-2xx is an HTTP-level failure; surface it as a typed error instead
+        # of handing the error body back for callers to KeyError on.
+        if not response.is_success:
+            errors = body.get("errors") if isinstance(body, dict) else None
+            if errors:
+                raise GraphQLException(errors)
+            raise HTTPException(response)
+
+        return body
 
     async def _fetch_valid_pet_poses(self) -> bytes:
         return await self._fetch_binary_data(f"{self.API_BASE}/validPetPoses")
@@ -153,7 +176,7 @@ class HTTPClient:
             variables={"appearanceId": str(id), "size": str(size)},
         )
 
-        appearance_data = data["data"]["petAppearanceById"]
+        appearance_data = _graphql_data(data)["petAppearanceById"]
 
         if appearance_data is None:
             raise MissingPetAppearance(f"Pet Appearance ID: {id} not found.")
@@ -178,7 +201,7 @@ class HTTPClient:
             },
         )
 
-        appearance = data["data"]["petAppearance"]
+        appearance = _graphql_data(data)["petAppearance"]
         if appearance is None:
             raise MissingPetAppearance(
                 f'Pet Appearance <"{species.id}-{color.id}-{pose.name}"> does not exist.',
@@ -197,12 +220,12 @@ class HTTPClient:
             variables={"speciesId": species.id, "colorId": color.id, "size": str(size)},
         )
 
-        return data["data"]["petAppearances"]
+        return _graphql_data(data)["petAppearances"]
 
     async def fetch_outfit(self, *, id: int, size: LayerImageSize) -> OutfitPayload:
         data = await self._query(OUTFIT, variables={"outfitId": id, "size": str(size)})
 
-        outfit_data = data["data"]["outfit"]
+        outfit_data = _graphql_data(data)["outfit"]
 
         if outfit_data is None:
             raise OutfitNotFound(f"Outfit (ID: {id}) not found.")
@@ -211,7 +234,7 @@ class HTTPClient:
 
     async def fetch_all_zones(self) -> list[ZonePayload]:
         zone_data = await self._query(GRAB_ZONES)
-        return zone_data["data"]["allZones"]
+        return _graphql_data(zone_data)["allZones"]
 
     async def fetch_neopet_by_name(
         self,
@@ -284,34 +307,15 @@ class HTTPClient:
 
         data = await self._query(query=query, variables=variables)
 
-        if data is None:
-            # an error we were not prepared for has occurred, let's find it!
-            log.critical(
-                f"Somehow, the API returned null for a query. Params: {variables!r}",
-            )
-            raise NeopetNotFound(
-                "An error occurred while trying to gather this pet's data.",
-            )
+        if errors := data.get("errors"):
+            for e in errors:
+                if "it is undefined" in e.get("message", ""):
+                    raise InvalidColorSpeciesPair(
+                        f"According to DTI, the {species} species does not have the color {color}. If it's newly released, it must be modeled first!",
+                    )
+            raise GraphQLException(errors)
 
-        if error := data.get("error", None):
-            if "it is undefined" in error["message"]:
-                raise InvalidColorSpeciesPair(
-                    f"According to DTI, the {species} species does not have the color {color}. If it's newly released, it must be modeled first!",
-                )
-
-            log.critical(f"Unhandled error occurred in data: {data!s}")
-            raise NeopetNotFound(
-                "An error occurred while trying to gather this pet's data.",
-            )
-
-        if "data" not in data:
-            # an error we were not prepared for has occurred, let's find it!
-            log.critical(f"Unknown pet appearance data returned: {data!s}")
-            raise NeopetNotFound(
-                "An error occurred while trying to gather this pet's data.",
-            )
-
-        return data["data"]
+        return _graphql_data(data)
 
     async def fetch_appearance_ids(
         self,
@@ -324,7 +328,10 @@ class HTTPClient:
             variables={"speciesId": species.id, "colorId": color.id},
         )
 
-        return [int(appearance["id"]) for appearance in data["data"]["petAppearances"]]
+        return [
+            int(appearance["id"])
+            for appearance in _graphql_data(data)["petAppearances"]
+        ]
 
     async def fetch_all_appearances_for_color(
         self,
@@ -342,7 +349,7 @@ class HTTPClient:
             },
         )
 
-        return data["data"]
+        return _graphql_data(data)
 
     async def fetch_alt_styles_for_species(
         self,
@@ -353,11 +360,16 @@ class HTTPClient:
             response = await self._client.get(
                 f"{self.ALT_STYLES_BASE}/species/{species_id}/alt-styles.json",
             )
+        except httpx.HTTPError as e:
+            raise HTTPException(e) from e
+
+        if not response.is_success:
+            raise HTTPException(response)
+
+        try:
             return response.json()
         except json.decoder.JSONDecodeError as e:
             raise HTTPException(response, e) from e
-        except httpx.HTTPError as e:
-            raise HTTPException(e) from e
 
     async def fetch_items_for_alt_style(
         self,
@@ -389,10 +401,4 @@ class HTTPClient:
 
         data = await self._query(query=query, variables=variables)
 
-        if "data" not in data:
-            log.critical(f"Unknown item data returned: {data!s}")
-            raise NeopetNotFound(
-                "An error occurred while trying to gather this pet's data.",
-            )
-
-        return data["data"]["items"]
+        return _graphql_data(data)["items"]

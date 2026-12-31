@@ -1,3 +1,5 @@
+from typing import Any
+
 import httpx
 
 
@@ -74,3 +76,16 @@ class HTTPException(DTIException):
         self.response = response
         self.cause = cause
         super().__init__(str(response))
+
+
+class GraphQLException(DTIException):
+    """An exception that is thrown when a GraphQL response comes back with
+    errors and no usable ``data``. Carries the raw error entries so callers
+    can inspect specific messages."""
+
+    def __init__(self, errors: list[dict[str, Any]]) -> None:
+        self.errors = errors
+        messages = (
+            "; ".join(e.get("message", str(e)) for e in errors) or "no data returned"
+        )
+        super().__init__(messages)
