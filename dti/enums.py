@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from enum import Enum, auto
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from typing import Self
 
 __all__: tuple[str, ...] = (
@@ -17,7 +18,14 @@ __all__: tuple[str, ...] = (
 
 
 class _DTIEnum(Enum):
-    def _generate_next_value_(name, start, count, last_values) -> Self:
+    # the enum machinery calls this on the class itself, so it takes no `self`;
+    # the ignore is for the resulting signature mismatch with Enum's stub.
+    def _generate_next_value_(  # type: ignore
+        name: str,
+        start: int,
+        count: int,
+        last_values: list[str],
+    ) -> str:
         return name
 
     @classmethod
@@ -103,6 +111,6 @@ def try_enum(cls: type[T], val: Any) -> T | Any:
     neither path raises) silently defeats the whole fallback.
     """
     try:
-        return cls(val)
+        return cast("Callable[[Any], T]", cls)(val)
     except (TypeError, ValueError, KeyError):
         return val
